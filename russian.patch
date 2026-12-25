@@ -1307,8 +1307,8 @@ new file mode 100644
 +     "Плеер трансляций",
 +     "ПЛЕЕР ТРАНСЛЯЦИЙ"},
 +    {"Cast to",
-+     "Транслировать на",
-+     "ТРАНСЛИРОВАТЬ НА"},
++     "Показать на",
++     "ПОКАЗАТЬ НА"},
 +    {"Cast to EVO Player",
 +     "Трансляции в EVO Player",
 +     "ТРАНСЛЯЦИИ В EVO PLAYER"},
@@ -1718,8 +1718,8 @@ new file mode 100644
 +     "Декодер",
 +     "ДЕКОДЕР"},
 +    {"Decode HW",
-+     "Декодер аппаратный",
-+     "ДЕКОДЕР АППАРАТНЫЙ"},
++     "Декодер HW",
++     "ДЕКОДЕР HW"},
 +    {"Decoder",
 +     "Декодер",
 +     "ДЕКОДЕР"},
@@ -11502,14 +11502,14 @@ new file mode 100644
 +FPS {#} => Кадр/с {1}
 +Buffer {#} s => Буфер {1} с
 +Memory {#} % => Память {1} %
-+Decode HW => Декодер аппаратный
++Decode HW => Декодер HW
 +4.0: the ambience fills the rear, voices stay in front => 4.0: фон звучит сзади, голоса - спереди
 +Stereo: only the front pair plays => Стерео: играют только передние колонки
 +[on phone] Where are you right now? => [по телефону] Ты сейчас где?
 +Subtitles on => Субтитры вкл
 +The caller's voice plays on the controller => Голос из трубки звучит в геймпаде
 +Off: the call plays on the TV with the rest => Выкл: разговор звучит из телевизора
-+Cast to => Транслировать на
++Cast to => Показать на
 +No devices => Нет устройств
 +Not listed => Нет в списке
 +EVO shows up in the YouTube app's cast list => EVO виден в списке трансляции YouTube
