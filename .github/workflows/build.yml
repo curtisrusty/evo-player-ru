@@ -1,0 +1,183 @@
+# Builds EVO Player v0.14.5 with the Russian interface.
+#
+# Takes the release sources of sainsaji/EVO-PLAYER-PS5, applies russian.patch,
+# and builds in the project's own Docker image, the way its release does.
+# Results: PPSA99039-ru (the zip for the console) and screens (pictures of the
+# interface, drawn on the build server).
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EVO_TAG: v0.14.5
+  IMAGE: evo-player/ps5-dev:ci
+
+jobs:
+  # The image goes to the build cache; the other jobs load it from there.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: sainsaji/EVO-PLAYER-PS5
+          ref: ${{ env.EVO_TAG }}
+          submodules: true
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            LLVM_VERSION=18
+            PS5_SDK_VERSION=v0.42
+            PACBREW_VERSION=v0.39
+            INSTALL_PACBREW=1
+
+  build:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tests, screens, zip]
+    name: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ru
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: sainsaji/EVO-PLAYER-PS5
+          ref: ${{ env.EVO_TAG }}
+          submodules: true
+          persist-credentials: false
+          path: evo
+      - name: Apply the translation
+        working-directory: evo
+        run: |
+          git apply --check ../ru/russian.patch
+          git apply ../ru/russian.patch
+          python3 -X utf8 tools/i18n/gen_ru.py --check
+
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: evo
+          load: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          build-args: |
+            LLVM_VERSION=18
+            PS5_SDK_VERSION=v0.42
+            PACBREW_VERSION=v0.39
+            INSTALL_PACBREW=1
+
+      - name: Tests
+        if: matrix.part == 'tests'
+        working-directory: evo
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" "$IMAGE" \
+            bash -lc 'bash ./tests/run_tests.sh' 2>&1 | tee ../tests.log
+      - name: Test summary
+        if: always() && matrix.part == 'tests'
+        run: |
+          { echo '```'; grep -aE 'FAIL|error:|Results:|warning:.*i18n' tests.log | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Draw the screens, Russian and English
+        if: matrix.part == 'screens'
+        working-directory: evo
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/workspace" -w /workspace "$IMAGE" bash -lc '
+            set -e
+            bash tools/i18n/bake_fonts.sh
+            bash tools/hui_preview.sh
+            mkdir -p output/uiview_en
+            EVO_PREVIEW_LANG=en build/hui_preview/hui_preview /workspace output/uiview_en' 2>&1 | tee ../screens.log
+          sudo chown -R "$USER" output
+          python3 -m pip install -q pillow
+          python3 - <<'PY'
+          import pathlib
+          from PIL import Image
+          out = pathlib.Path('../screens'); out.mkdir()
+          for p in sorted(pathlib.Path('output/uiview').glob('hui_*.png')):
+              if p.name.endswith('.overflow.png'): continue
+              Image.open(p).convert('RGB').resize((1280, 720), Image.LANCZOS).save(out / (p.stem + '.jpg'), quality=85)
+          ru = pathlib.Path('output/uiview/hui_overflow.txt').read_text().splitlines()
+          en = pathlib.Path('output/uiview_en/hui_overflow.txt').read_text().splitlines()
+          (out / 'overflow_ru.txt').write_text('\n'.join(ru)); (out / 'overflow_en.txt').write_text('\n'.join(en))
+          from collections import Counter
+          was = Counter(tuple(l.split()[:2]) for l in en)
+          new = []
+          for l in ru:
+              k = tuple(l.split()[:2])
+              if was[k]: was[k] -= 1
+              else: new.append(l)
+          (out / 'overflow_new.txt').write_text('\n'.join(new))
+          print(len(ru), 'findings in Russian,', len(en), 'in English,', len(new), 'new')
+          PY
+      - name: Screens summary
+        if: always() && matrix.part == 'screens'
+        run: |
+          { echo '```'; grep -aE 'error|huifont:' screens.log | head -60; cat screens/overflow_new.txt; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        if: matrix.part == 'screens'
+        with:
+          name: screens
+          path: screens/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build the app
+        if: matrix.part == 'zip'
+        working-directory: evo
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/workspace" -w /workspace "$IMAGE" bash -lc '
+            set -e
+            bash tools/i18n/bake_fonts.sh
+            ./scripts/build-ffmpeg.sh --profile minimal --install
+            ./scripts/package-app.sh --zip' 2>&1 | tee ../zip.log
+      # The checks of the project's own CI.
+      - name: Check the app module
+        if: matrix.part == 'zip'
+        working-directory: evo
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace "$IMAGE" bash -lc '
+            set -e
+            PRESIGN=output/app/.build/eboot.elf
+            file "$PRESIGN" | grep -q "ELF 64-bit LSB.*x86-64"
+            if llvm-readelf -l "$PRESIGN" | grep -q "/lib64/ld-linux"; then echo "links the host loader"; exit 1; fi
+            output/app/.build/host/ps5-native-tool self --inspect --file output/app/PPSA99039/eboot.bin | tee /dev/stderr | grep -q "integrity: valid"
+            grep -qa "Настройки" "$PRESIGN" || { echo "no Russian texts in the module"; exit 1; }
+            test -f output/app/PPSA99039.zip'
+          (cd output/app && sha256sum PPSA99039.zip | tee PPSA99039.zip.sha256)
+      - name: Build summary
+        if: always() && matrix.part == 'zip'
+        run: |
+          { echo '```'; grep -aE 'error:|ERROR|warning: .*(i18n|evo_hui)|huifont:' zip.log | head -60; cat evo/output/app/PPSA99039.zip.sha256; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        if: matrix.part == 'zip'
+        with:
+          name: PPSA99039-ru
+          path: |
+            evo/output/app/PPSA99039.zip
+            evo/output/app/PPSA99039.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
